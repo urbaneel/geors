@@ -145,6 +145,7 @@ pub fn analyzer() -> TextAnalyzer {
     TextAnalyzer::builder(SimpleTokenizer::default())
         .filter(RemoveLongFilter::limit(40))
         .filter(LowerCaser)
+        .filter(crate::greek::GreekFolding)
         .filter(AsciiFoldingFilter)
         .build()
 }
@@ -289,7 +290,47 @@ impl TextIndexWriter {
                 doc.add_text(f.alt_names, name);
             }
         }
-        let names = || place.all_names().chain(latin.iter().map(String::as_str));
+        // Short multi-word names are often typed without spaces ("mymall"
+        // for "My Mall"): index them joined too.
+        let joined: Vec<String> = place
+            .name
+            .iter()
+            .chain(place.names.get("en"))
+            .filter_map(|n| {
+                let words = tokenize(&mut self.analyzer, n);
+                let j = words.concat();
+                ((2..=3).contains(&words.len()) && j.chars().count() <= 24).then_some(j)
+            })
+            .collect();
+        for j in &joined {
+            if seen.insert(j.clone()) {
+                doc.add_text(f.alt_names, j);
+            }
+        }
+        // Greek names as typed in Latin letters ("Τεχνική" as "texniki").
+        let greeklish: Vec<String> = place
+            .all_names()
+            .filter_map(crate::greeklish::greek_key)
+            .collect();
+        for g in &greeklish {
+            if seen.insert(g.clone()) {
+                doc.add_text(f.alt_names, g);
+            }
+        }
+        // What the place is ("airport" for an aerodrome): found by the
+        // word, but not by its prefixes (no n-grams).
+        for c in crate::category::words(&place.osm_key, &place.osm_value) {
+            if seen.insert(c.to_string()) {
+                doc.add_text(f.alt_names, *c);
+            }
+        }
+        let names = || {
+            place
+                .all_names()
+                .chain(latin.iter().map(String::as_str))
+                .chain(joined.iter().map(String::as_str))
+                .chain(greeklish.iter().map(String::as_str))
+        };
         let grams = edge_ngrams(&mut self.analyzer, names(), MAX_PREFIX);
         if !grams.is_empty() {
             doc.add_text(f.name_prefix, grams);
@@ -565,6 +606,11 @@ impl TextIndex {
                 expansions.push(one.clone());
             }
         }
+        // Greeklish ("techniki" -> key "texniki", indexed for Greek names).
+        let greeklish = crate::greeklish::latin_key(token);
+        if let Some(k) = &greeklish {
+            expansions.push(k.clone());
+        }
         let chars = token.chars().count();
         let numeric = token.chars().any(|c| c.is_ascii_digit());
         // Unknown words; long known ones only in a later phase
@@ -628,6 +674,22 @@ impl TextIndex {
             // The exonym is scored as a name: same prefix and typo clauses.
             let is_name = field == f.name || field == f.exonym;
             if prefix && is_name {
+                if let Some(k) = &greeklish {
+                    let kc = k.chars().count();
+                    if kc > SHORT_PREFIX && kc <= MAX_PREFIX {
+                        let t = Term::from_field_text(f.name_prefix, k);
+                        push(
+                            Box::new(TermQuery::new(t, IndexRecordOption::Basic)),
+                            boost * 0.5,
+                        );
+                    } else if kc > MAX_PREFIX {
+                        let t = Term::from_field_text(f.alt_names, k);
+                        push(
+                            Box::new(FuzzyTermQuery::new_prefix(t, 0, true)),
+                            boost * 0.5,
+                        );
+                    }
+                }
                 // Names and alternative names share the n-gram field.
                 if chars <= SHORT_PREFIX {
                     let t = Term::from_field_text(f.major_prefix, token);
@@ -895,6 +957,12 @@ impl TextIndex {
         let mut expansions = synonyms.expand(t, Some(&self.country));
         if let Some(latin) = transliterate(t) {
             expansions.extend(tokenize(&mut analyzer(), &latin));
+        }
+        if let Some(k) = crate::greeklish::latin_key(t) {
+            if prefix && k.chars().count() > SHORT_PREFIX && self.starts_name_word(&k) {
+                return true;
+            }
+            expansions.push(k);
         }
         if self.is_known(t)
             || self.is_housenumber(t)

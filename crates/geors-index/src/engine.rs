@@ -433,26 +433,35 @@ impl Engine {
             .filter(|&(d, s, _)| two_typos || !(d == 2 && s == 0))
             .collect();
         let mut cands: Vec<Candidate> = Vec::new();
-        // A short word being typed, with nothing else to go on (no other
-        // words, location or filter), matches a large part of every
+        // A short word being typed matches a large part of every
         // partition. Major places (cities and up, well-known POIs) are
-        // what such a search should suggest anyway: look among them
-        // first, and search everything only if they are too few.
+        // what such a search should suggest first, also with a focus
+        // point or a bbox (a type-ahead box biased to the user's position
+        // would otherwise offer "Larnakos Street" nearby for "lar" before
+        // the city of Larnaca). When they are too few to fill the page,
+        // they stay on top and a full search fills the rest.
         let major_first = parsed.tokens.len() == 1
             && parsed.last_is_prefix
-            && (text::SHORT_PREFIX + 1..=MAJOR_FIRST_PREFIX)
-                .contains(&parsed.tokens[0].chars().count())
-            && req.focus.is_none()
-            && filter_box.is_none()
+            && (1..=MAJOR_FIRST_PREFIX).contains(&parsed.tokens[0].chars().count())
             && req.layers.is_empty()
             && req.tags.is_empty();
+        let mut major_cands: Vec<Candidate> = Vec::new();
+        // Whether the first phase that found anything matched every word as
+        // typed. If it did not (a typo), later, more relaxed phases fill the
+        // page instead of leaving one or two results: "kanika busness
+        // center" should also list other business centres.
+        let mut first_exact: Option<bool> = None;
+        let mut seen_ids: HashSet<(usize, u32)> = HashSet::new();
         let phases: Vec<(u8, usize, f32, bool)> = major_first
             .then_some((0, 0, 1.0, true))
             .into_iter()
             .chain(phases.iter().map(|&(f, s, p)| (f, s, p, false)))
             .collect();
         for (phase, &(max_distance, slack, penalty, major)) in phases.iter().enumerate() {
-            if phase > 0 && !cands.is_empty() {
+            if phase > 0
+                && let Some(exact) = first_exact
+                && (exact || cands.len() >= limit)
+            {
                 break;
             }
             if slack > 0 && parsed.tokens.len() < 2 {
@@ -529,10 +538,29 @@ impl Engine {
                     .map(search_part)
                     .collect::<Result<_, EngineError>>()?
             };
-            cands.extend(per_part.into_iter().flatten());
-            if major && cands.len() < limit {
-                cands.clear();
+            let found: Vec<Candidate> = per_part.into_iter().flatten().collect();
+            if !major && !found.is_empty() && first_exact.is_none() {
+                first_exact = Some(max_distance == 0 && slack == 0);
             }
+            if major && !found.is_empty() && found.len() >= limit {
+                first_exact = Some(true);
+            }
+            for c in found {
+                if seen_ids.insert((c.part, c.id)) {
+                    cands.push(c);
+                }
+            }
+            if major && cands.len() < limit {
+                major_cands = std::mem::take(&mut cands);
+            }
+        }
+        if !major_cands.is_empty() {
+            let seen: HashSet<(usize, u32)> = major_cands.iter().map(|c| (c.part, c.id)).collect();
+            cands.retain(|c| !seen.contains(&(c.part, c.id)));
+            for c in &mut major_cands {
+                c.score *= self.ranking.major_first_boost;
+            }
+            cands.extend(major_cands);
         }
         debug!(candidates = cands.len(), tokens = ?parsed.tokens, "text search");
         sort_by_score(&mut cands);
@@ -565,7 +593,30 @@ impl Engine {
             let echo =
                 self.ranking
                     .city_echo(&parsed.tokens, &names, &context, parsed.last_is_prefix);
-            hit.score *= boost * echo;
+            // A query word naming what the place is ("airport"), the other
+            // words naming the place itself: "makariou stadium" boosts the
+            // Makario stadium, not a stadium on Makariou Avenue.
+            let category = crate::category::words(&hit.place.osm_key, &hit.place.osm_value);
+            let cat_words: Vec<String> = category
+                .iter()
+                .flat_map(|w| text::tokenize(&mut analyzer, w))
+                .collect();
+            let n = parsed.tokens.len();
+            let is_category = parsed.tokens.iter().any(|t| cat_words.contains(t))
+                && parsed.tokens.iter().enumerate().all(|(i, t)| {
+                    let prefix = parsed.last_is_prefix && i + 1 == n;
+                    cat_words.contains(t)
+                        || names
+                            .iter()
+                            .flatten()
+                            .any(|w| w == t || (prefix && w.starts_with(t.as_str())))
+                });
+            let cat = if is_category {
+                self.ranking.category_match_boost
+            } else {
+                1.0
+            };
+            hit.score *= boost * echo * cat;
         }
         hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
         Ok(dedup(hits, limit))

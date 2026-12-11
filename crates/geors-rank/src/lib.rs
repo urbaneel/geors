@@ -33,6 +33,13 @@ pub struct RankingConfig {
     /// Multiplier when the name only echoes the place's own city / region
     /// words of the query (see [`RankingConfig::city_echo`]).
     pub city_echo_penalty: f32,
+    /// Multiplier for major places (cities, well-known POIs) matching a
+    /// short word being typed, when they are too few to fill the page and
+    /// are blended with a full search.
+    pub major_first_boost: f32,
+    /// Multiplier when a query word names the place's category ("airport"
+    /// for an aerodrome, "hospital", "νοσοκομείο").
+    pub category_match_boost: f32,
 }
 
 impl Default for RankingConfig {
@@ -44,6 +51,8 @@ impl Default for RankingConfig {
             exact_match_boost: 1.6,
             prefix_match_boost: 1.25,
             city_echo_penalty: 0.5,
+            major_first_boost: 3.0,
+            category_match_boost: 2.0,
         }
     }
 }

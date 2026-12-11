@@ -238,6 +238,7 @@ fn make_place(
         polygons: Vec::new(),
         merged_ids: Vec::new(),
         nominatim_id: None,
+        extra: t.extra(),
     }
 }
 

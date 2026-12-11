@@ -86,6 +86,9 @@ pub fn feature(hit: &Hit, out: &Output) -> Feature {
     put(&mut props, "distance", hit.distance_m.map(|d| round(d, 1)));
     props.insert("score".into(), round(hit.score as f64, 4).into());
     props.insert("importance".into(), round(p.importance as f64, 3).into());
+    if !p.extra.is_empty() {
+        props.insert("extra".into(), json!(p.extra));
+    }
 
     let geometry = if out.full_geometry {
         props.insert(
