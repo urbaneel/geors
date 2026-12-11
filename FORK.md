@@ -49,7 +49,8 @@ git tag v0.1.0-urbaneel.1 && git push origin v0.1.0-urbaneel.1
 ```
 
 `release.yml` runs the tests and pushes `ghcr.io/urbaneel/geors:0.1.0-urbaneel.1`
-and `:latest` (amd64). The server pulls it with the token of
+and `:latest` for linux/amd64 and linux/arm64 (the server is arm64), each built
+on a native runner. The server pulls it with the token of
 `urbaneel/infrastructure`, so the package must be readable by that repository
 (package settings → Manage Actions access) or public.
 
