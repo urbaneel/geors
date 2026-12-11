@@ -137,6 +137,14 @@ enum Command {
         #[arg(long, value_name = "DURATION")]
         update_interval: Option<String>,
     },
+    /// Exit 0 when the server on this machine answers `/status` with 200: a
+    /// container health check (the image has no shell or curl).
+    Health {
+        /// Address the server listens on; 0.0.0.0 / [::] are checked on
+        /// loopback.
+        #[arg(long, env = "GEORS_BIND", default_value = DEFAULT_BIND)]
+        bind: SocketAddr,
+    },
     /// Write a partition's places as JSON lines (for inspection and diffs).
     Export {
         #[arg(long, env = "GEORS_DATA", default_value = DEFAULT_DATA_DIR)]
@@ -262,6 +270,34 @@ fn country_codes(raw: &[String]) -> Result<Vec<String>> {
             })
         })
         .collect()
+}
+
+fn health_cmd(bind: SocketAddr) -> Result<()> {
+    use std::io::{Read, Write};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
+    let mut addr = bind;
+    if addr.ip().is_unspecified() {
+        addr.set_ip(match addr.ip() {
+            IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        });
+    }
+    let timeout = Duration::from_secs(3);
+    let mut stream = TcpStream::connect_timeout(&addr, timeout)
+        .with_context(|| format!("cannot connect to {addr}"))?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.write_all(b"GET /status HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+    let mut head = [0u8; 32];
+    let n = stream.read(&mut head)?;
+    let line = String::from_utf8_lossy(&head[..n]);
+    if line.starts_with("HTTP/1.") && line.split(' ').nth(1) == Some("200") {
+        Ok(())
+    } else {
+        bail!(
+            "{addr}/status: {}",
+            line.lines().next().unwrap_or("no response")
+        )
+    }
 }
 
 fn info_cmd(data: &Path) -> Result<()> {
@@ -626,6 +662,7 @@ fn main() -> Result<()> {
         ),
         Command::Sources { data, remove } => sources_cmd(&data, remove),
         Command::Info { data } => info_cmd(&data),
+        Command::Health { bind } => health_cmd(bind),
         Command::Upgrade { data } => upgrade_cmd(&data),
         Command::Synonyms {
             words,
