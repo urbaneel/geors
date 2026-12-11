@@ -1,5 +1,7 @@
 # geors
 
+> Urbaneel fork: what differs from upstream, releases and deployment — see [FORK.md](FORK.md).
+
 A lightweight, fast geocoder for OpenStreetMap data, written in Rust and
 inspired by [Photon](https://github.com/komoot/photon). It imports country,
 region or continent extracts into per-country partitions and serves them
