@@ -31,6 +31,7 @@ fn place(id: i64, layer: Layer, name: Option<&str>, lon: f64, lat: f64) -> Place
         polygons: Vec::new(),
         merged_ids: Vec::new(),
         nominatim_id: None,
+        extra: Default::default(),
     }
 }
 
@@ -444,12 +445,19 @@ fn short_prefixes_suggest_major_places_first() {
     assert!(names.contains(&"Café Vaduz".to_string()), "{names:?}");
     let names = search(&engine, |r| r.query = Some("sho".into()));
     assert_eq!(names.len(), 10);
-    // A location narrows the search: no major-first step.
+    // With a location, major places still come first...
     let names = search(&engine, |r| {
         r.query = Some("vad".into());
         r.limit = 2;
         r.focus = Some(LonLat::new(9.5215, 47.1405));
     });
+    assert_eq!(names, ["Vaduz", "Vaduz Andorra"]);
+    // ...and nearby places fill the rest of the page.
+    let names = search(&engine, |r| {
+        r.query = Some("vad".into());
+        r.focus = Some(LonLat::new(9.5215, 47.1405));
+    });
+    assert_eq!(names[..2], ["Vaduz", "Vaduz Andorra"]);
     assert!(names.contains(&"Café Vaduz".to_string()), "{names:?}");
 }
 
@@ -475,6 +483,38 @@ fn other_scripts_match_in_latin_letters() {
     assert_eq!(first("athena").as_deref(), Some("Αθήνα Taverna"));
     // A query in another script also matches Latin names.
     assert_eq!(first("Киев").as_deref(), Some("Hotel Kiev"));
+}
+
+#[test]
+fn greek_accents_and_joined_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut nicosia = place(1, Layer::City, Some("Λευκωσία"), 33.36, 35.17);
+    nicosia.importance = 0.7;
+    let places = vec![
+        nicosia,
+        // A street named after the city, spelt without the accent.
+        place(2, Layer::Street, Some("Λευκωσιας"), 33.95, 35.12),
+        place(3, Layer::Poi, Some("My Mall"), 33.00, 34.65),
+    ];
+    let admins = vec![AdminUnit {
+        layer: Layer::Country,
+        name: "Cyprus".into(),
+        names: Default::default(),
+    }];
+    write_partition_from_places(dir.path(), "cy", None, "test", &places, admins).unwrap();
+    let engine = Engine::open(dir.path(), &[], EngineConfig::default()).unwrap();
+    let first = |q: &str| {
+        search(&engine, |r| r.query = Some(q.into()))
+            .into_iter()
+            .next()
+    };
+    // Greek is often typed without the tonos.
+    assert_eq!(first("λευκωσια").as_deref(), Some("Λευκωσία"));
+    assert_eq!(first("ΛΕΥΚΩΣΙΑ").as_deref(), Some("Λευκωσία"));
+    assert_eq!(first("Λευκωσία").as_deref(), Some("Λευκωσία"));
+    // Short multi-word names typed without spaces.
+    assert_eq!(first("mymall").as_deref(), Some("My Mall"));
+    assert_eq!(first("mymal").as_deref(), Some("My Mall"));
 }
 
 #[test]

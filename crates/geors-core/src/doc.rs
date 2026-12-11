@@ -30,6 +30,7 @@ struct Core {
     country_code: Option<String>,
     extent: Option<[i32; 4]>,
     merged_ids: Vec<i64>,
+    extra: Vec<(String, String)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,6 +106,11 @@ fn core_of(p: &Place, implied_cc: Option<&str>) -> Core {
             ]
         }),
         merged_ids: p.merged_ids.clone(),
+        extra: p
+            .extra
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
     }
 }
 
@@ -142,6 +148,7 @@ fn place_of(c: Core, o: Outer, implied_cc: Option<&str>) -> Result<Place, DocErr
         polygons: Vec::new(),
         merged_ids: c.merged_ids,
         nominatim_id: None,
+        extra: c.extra.into_iter().collect(),
     })
 }
 
@@ -265,6 +272,7 @@ mod tests {
             polygons: Vec::new(),
             merged_ids: vec![5, 6],
             nominatim_id: None,
+            extra: Default::default(),
         }
     }
 

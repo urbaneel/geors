@@ -60,6 +60,30 @@ const KEEP_KEYS: &[&str] = &[
     "postal_code",
 ];
 
+/// Tags passed through to the output as `extra` (like Photon's extra tags).
+const EXTRA_KEYS: &[&str] = &[
+    "opening_hours",
+    "phone",
+    "contact:phone",
+    "website",
+    "contact:website",
+    "email",
+    "contact:email",
+    "cuisine",
+    "wikidata",
+    "wikipedia",
+    // What a place card shows besides the above (urbaneel api PoiEnricher).
+    "url",
+    "brand",
+    "operator",
+    "wheelchair",
+    "internet_access",
+    "stars",
+    "description",
+    "image",
+    "wikimedia_commons",
+];
+
 /// Highway values that represent addressable streets (ways only).
 const STREET_VALUES: &[&str] = &[
     "motorway",
@@ -100,9 +124,19 @@ const IGNORED: &[(&str, &str)] = &[
     ("natural", "tree"),
     ("natural", "wood"),
     ("natural", "scrub"),
+    // As in Nominatim's import style (presets.lua): coastline is never a
+    // place, and railway tracks (other than named metro / tram lines) are
+    // not places of their own. "Coastline - Limassol Marina" was a typical
+    // answer to a tap on the beach and a search result for the village.
+    ("natural", "coastline"),
     ("railway", "rail"),
     ("railway", "abandoned"),
     ("railway", "disused"),
+    ("railway", "razed"),
+    ("railway", "level_crossing"),
+    ("railway", "switch"),
+    ("railway", "signal"),
+    ("railway", "buffer_stop"),
     ("power", "line"),
 ];
 
@@ -110,6 +144,7 @@ pub fn is_relevant_key(k: &str) -> bool {
     k.starts_with("name")
         || k.starts_with("addr:")
         || KEEP_KEYS.contains(&k)
+        || EXTRA_KEYS.contains(&k)
         || POI_KEYS.contains(&k)
         || ALT_NAME_KEYS.contains(&k)
 }
@@ -143,6 +178,15 @@ impl Tags {
 
     pub fn has(&self, key: &str) -> bool {
         self.get(key).is_some()
+    }
+
+    /// Non-empty values of [`EXTRA_KEYS`], for the `extra` output.
+    pub fn extra(&self) -> BTreeMap<String, String> {
+        self.0
+            .iter()
+            .filter(|(k, v)| EXTRA_KEYS.contains(&k.as_str()) && !v.trim().is_empty())
+            .map(|(k, v)| (k.clone(), v.trim().to_string()))
+            .collect()
     }
 
     pub fn name(&self) -> Option<&str> {
@@ -288,7 +332,11 @@ pub fn classify(t: &Tags, kind: ElementKind) -> Option<Class> {
         }
         for key in POI_KEYS {
             if let Some(v) = t.get(key) {
-                if v == "no" || IGNORED.contains(&(*key, v)) {
+                // Named residential areas are searched for (housing
+                // complexes such as "Trilogy" in Limassol); unnamed ones
+                // never reach this point.
+                let named_residential = *key == "landuse" && v == "residential";
+                if v == "no" || (IGNORED.contains(&(*key, v)) && !named_residential) {
                     continue;
                 }
                 // Linear waterways only when they are real rivers/canals.
@@ -316,6 +364,20 @@ pub fn classify(t: &Tags, kind: ElementKind) -> Option<Class> {
 /// `wikidata` tag it replaces, but Berlin gains 0.30 and a village with a
 /// stub article a few hundredths.
 const WIKI_WEIGHT: f32 = 0.35;
+
+/// [`WIKI_WEIGHT`], or `GEORS_WIKI_WEIGHT` from the environment (read
+/// once): a higher weight lifts well-known POIs (an airport, a UNESCO site)
+/// above the many unknown places sharing a word of their name.
+fn wiki_weight() -> f32 {
+    static W: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *W.get_or_init(|| {
+        std::env::var("GEORS_WIKI_WEIGHT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|w: &f32| (0.0..=2.0).contains(w))
+            .unwrap_or(WIKI_WEIGHT)
+    })
+}
 
 /// Above this, importance is compressed towards 1 instead of capped, so
 /// that large cities keep their order (Springfield, Illinois above
@@ -346,7 +408,7 @@ pub fn importance(c: &Class, t: &Tags, wiki: Option<&WikiImportance>) -> f32 {
         _ => None,
     };
     match article {
-        Some(a) => imp += WIKI_WEIGHT * a,
+        Some(a) => imp += wiki_weight() * a,
         None if t.has("wikidata") || t.has("wikipedia") => imp += 0.1,
         None => {}
     }
@@ -422,6 +484,44 @@ mod tests {
         assert_eq!(c("RU"), None);
         assert_eq!(c("RU-"), None);
         assert_eq!(c("XYZ-1"), None);
+    }
+
+    #[test]
+    fn named_residential_areas_are_places_and_extra_tags_kept() {
+        let c = |p: &[(&str, &str)]| classify(&tags(p), ElementKind::Way).map(|c| c.layer);
+        assert_eq!(
+            c(&[("landuse", "residential"), ("name", "Trilogy")]),
+            Some(Layer::Poi)
+        );
+        assert_eq!(c(&[("landuse", "residential")]), None);
+        assert_eq!(c(&[("landuse", "farmland"), ("name", "Field")]), None);
+        assert_eq!(
+            c(&[("natural", "coastline"), ("name", "Coastline - Liopetri")]),
+            None
+        );
+        assert_eq!(
+            c(&[("railway", "razed"), ("name", "Laurion Railway Line")]),
+            None
+        );
+        assert_eq!(
+            c(&[("railway", "subway"), ("name", "Line 2")]),
+            Some(Layer::Poi)
+        );
+        let t = tags(&[
+            ("amenity", "cafe"),
+            ("name", "Starbucks"),
+            ("opening_hours", "Mo-Su 07:00-22:00"),
+            ("phone", " +357 1 "),
+            ("website", ""),
+            ("fixme", "x"),
+        ]);
+        let extra = t.extra();
+        assert_eq!(
+            extra.get("opening_hours").map(String::as_str),
+            Some("Mo-Su 07:00-22:00")
+        );
+        assert_eq!(extra.get("phone").map(String::as_str), Some("+357 1"));
+        assert!(!extra.contains_key("website") && !extra.contains_key("fixme"));
     }
 
     #[test]

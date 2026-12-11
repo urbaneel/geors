@@ -98,6 +98,10 @@ pub struct Place {
     /// document: it lives in the text index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nominatim_id: Option<i64>,
+    /// Selected OSM tags passed through to the output as `extra`, like
+    /// Photon's extra tags: opening hours, phone, website, cuisine, wikidata.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, String>,
 }
 
 impl Place {

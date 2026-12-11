@@ -5,7 +5,10 @@
 //! between releases without notice. Use the `geors` crate instead.
 
 pub mod bitset;
+pub mod category;
 pub mod engine;
+pub mod greek;
+pub mod greeklish;
 pub mod partition;
 pub mod rtree_writer;
 pub mod synonyms;
