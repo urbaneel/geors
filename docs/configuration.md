@@ -66,6 +66,7 @@ RUST_LOG=debug geors serve                      # logging to stderr (default: in
 | `--keep-download`      | Keep downloaded files in `<data>/.downloads`.                                   |
 | `--no-diffs`           | Keep no base PBF; `update` always downloads the extract in full.                |
 | `--importance FILE`    | Rank with Wikipedia importance (see below). Also `geors update --importance FILE`. |
+| `--bare-buildings`     | Also import buildings without name or address, found only by reverse geocoding (not searchable). |
 
 These flags are stored with the source, so `geors update` re-imports it the
 same way.

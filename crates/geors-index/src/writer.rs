@@ -509,7 +509,11 @@ pub fn write_partition(data_dir: &Path, input: PartitionInput) -> Result<PathBuf
                     std::iter::once(a.name.as_str()).chain(a.names.get("en").map(String::as_str))
                 })
                 .collect();
-            text.add(id as u32, place, &context)?;
+            // Unnamed buildings without an address are there for reverse
+            // geocoding only: nothing to search them by.
+            if !is_bare_building(place) {
+                text.add(id as u32, place, &context)?;
+            }
             id += 1;
         }
         Ok(())
@@ -664,4 +668,13 @@ mod tests {
             .collect();
         assert_eq!(left, vec!["p.spill"], "scratch files removed");
     }
+}
+
+/// A building outline imported with `--bare-buildings`: no name, no address.
+fn is_bare_building(p: &Place) -> bool {
+    p.osm_key == "building"
+        && p.name.is_none()
+        && p.names.is_empty()
+        && p.housenumber.is_none()
+        && p.street.is_none()
 }

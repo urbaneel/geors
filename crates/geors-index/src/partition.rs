@@ -319,13 +319,23 @@ impl Partition {
         storage::decode_polygons(self.geom_bytes(rec))
     }
 
-    /// Exact distance from `p` to the place: to its line geometry when it has
-    /// one (streets), otherwise to its centre.
+    /// Exact distance from `p` to the place: to its line geometry (streets),
+    /// 0 inside its polygon and else to the polygon's outline (buildings,
+    /// areas), otherwise to its centre. A tap inside a house is in the house,
+    /// not 15 m from its centre and so behind the bus stop on the pavement.
     pub fn distance(&self, rec: &PlaceRecord, p: LonLat) -> f64 {
-        if rec.geom_kind == GeomKind::Lines
-            && let Some(d) = storage::lines_distance(self.geom_bytes(rec), p)
-        {
-            return d;
+        match rec.geom_kind {
+            GeomKind::Lines => {
+                if let Some(d) = storage::lines_distance(self.geom_bytes(rec), p) {
+                    return d;
+                }
+            }
+            GeomKind::Polygons => {
+                if let Some(d) = polygons_distance(&self.polygons(rec), p) {
+                    return d;
+                }
+            }
+            GeomKind::None => {}
         }
         geom::haversine(p, rec.center())
     }
@@ -470,4 +480,24 @@ impl SimpleDistanceMetric<f32> for ScaledPlanar {
         let dy = axis(y, min_y, max_y);
         (dx * dx + dy * dy) as f32
     }
+}
+
+/// 0 when `p` is inside one of the polygons, else the distance to the nearest
+/// ring edge; `None` without rings.
+fn polygons_distance(polygons: &[storage::PolygonRings], p: LonLat) -> Option<f64> {
+    if polygons
+        .iter()
+        .any(|rings| geom::polygon_contains(rings, p))
+    {
+        return Some(0.0);
+    }
+    let mut best = f64::INFINITY;
+    for ring in polygons.iter().flatten() {
+        let n = ring.len();
+        for i in 0..n {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            best = best.min(geom::point_segment_distance(p, a, b));
+        }
+    }
+    best.is_finite().then_some(best)
 }

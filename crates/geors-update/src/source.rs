@@ -160,6 +160,9 @@ pub struct Source {
     /// used for ranking, absolute path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub importance: Option<String>,
+    /// Also import buildings without name or address (reverse geocoding).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bare_buildings: bool,
     #[serde(default)]
     pub state: SourceState,
 }
@@ -190,6 +193,7 @@ impl Source {
             all_countries: self.all_countries,
             default_country: self.default_country.clone(),
             importance,
+            bare_buildings: self.bare_buildings,
             ..Default::default()
         })
     }

@@ -81,6 +81,9 @@ pub struct ImportOptions {
     pub extent: Option<BBox>,
     /// Wikipedia importance by Wikidata id ([`wiki`]), for ranking.
     pub importance: Option<Arc<wiki::WikiImportance>>,
+    /// Also import buildings without name or address, for reverse
+    /// geocoding only (see [`tags::set_bare_buildings`]).
+    pub bare_buildings: bool,
 }
 
 /// How ways get their nodes' coordinates during import.
@@ -165,6 +168,7 @@ impl Default for ImportOptions {
             node_lookup: default_node_lookup(),
             extent: None,
             importance: None,
+            bare_buildings: false,
         }
     }
 }
@@ -608,6 +612,7 @@ fn way_place(
 }
 
 pub fn import_pbf(path: &Path, opts: &ImportOptions) -> Result<Import> {
+    tags::set_bare_buildings(opts.bare_buildings);
     let wiki = opts.importance.as_deref();
     let started = Instant::now();
     let work = work_dir(opts)?;

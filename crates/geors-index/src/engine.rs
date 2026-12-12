@@ -408,8 +408,18 @@ impl Engine {
         // Hard spatial filter per partition, computed once for all phases.
         // `None` = no filter; partitions with an empty candidate set are skipped.
         let mut filters: Vec<(usize, Option<Arc<BitSet>>)> = Vec::new();
+        // A bbox alone (typically a region-wide box from the client) is
+        // checked per hit, by its centre, in the scorer: a bitset of
+        // everything inside a region costs more than the search itself, all
+        // the more with unnamed buildings in the partition (BL-94: 5 -> 14 ms).
+        let post_box = filter_box.filter(|_| req.layers.is_empty() && req.radius_m.is_none());
         for &pi in &parts {
             match &filter_box {
+                Some(fb) if post_box.is_some() => {
+                    if self.partitions[pi].meta.bbox.intersects(fb) {
+                        filters.push((pi, None));
+                    }
+                }
                 Some(fb) => {
                     let set = self.spatial_candidates(&self.partitions[pi], fb, req)?;
                     if !set.is_empty() {
@@ -504,6 +514,12 @@ impl Engine {
                         let Some(importance) = scorer_part.importance(id) else {
                             return 0.0;
                         };
+                        if let Some(b) = post_box {
+                            match scorer_part.center(id) {
+                                Some(c) if b.contains(c) => {}
+                                _ => return f32::NEG_INFINITY,
+                            }
+                        }
                         let d = match focus {
                             None => None,
                             Some(f) => match scorer_part.center(id) {

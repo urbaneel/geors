@@ -247,6 +247,65 @@ fn reverse_uses_line_geometry() {
 }
 
 #[test]
+fn reverse_inside_a_building_is_the_building() {
+    let dir = tempfile::tempdir().unwrap();
+    // A long building (80 m west to east); the tap is 2 m inside its east
+    // end, so its centre is ~38 m away. A bus stop on the pavement 8 m east
+    // of the tap is closer than that centre.
+    let (lat, west, east) = (47.1, 9.5000, 9.50106);
+    let tap = LonLat::new(east - 0.000026, lat);
+    let ring = vec![
+        LonLat::new(west, lat - 0.00005),
+        LonLat::new(east, lat - 0.00005),
+        LonLat::new(east, lat + 0.00005),
+        LonLat::new(west, lat + 0.00005),
+        LonLat::new(west, lat - 0.00005),
+    ];
+    let mut building = place(1, Layer::House, None, (west + east) / 2.0, lat);
+    building.osm_type = OsmType::Way;
+    building.osm_key = "building".into();
+    building.osm_value = "yes".into();
+    building.polygons = vec![vec![ring]];
+    let mut stop = place(2, Layer::Poi, Some("Main Street"), east + 0.0001, lat);
+    stop.osm_key = "highway".into();
+    stop.osm_value = "bus_stop".into();
+    let admins = vec![AdminUnit {
+        layer: Layer::Country,
+        name: "Liechtenstein".into(),
+        names: Default::default(),
+    }];
+    write_partition_from_places(dir.path(), "li", None, "test", &[building, stop], admins).unwrap();
+    let engine = Engine::open(dir.path(), &[], EngineConfig::default()).unwrap();
+    let nearest = |p: LonLat| {
+        engine
+            .nearest(&NearestRequest {
+                tags: Default::default(),
+                point: p,
+                max_distance_m: Some(250.0),
+                countries: vec![],
+                layers: vec![Layer::House, Layer::Poi],
+                limit: 2,
+            })
+            .unwrap()
+    };
+    let hits = nearest(tap);
+    assert_eq!(hits[0].place.osm_key, "building");
+    assert_eq!(hits[0].distance_m, Some(0.0));
+    assert_eq!(hits[1].place.name.as_deref(), Some("Main Street"));
+    // Outside, the distance is to the outline, not to the centre.
+    let outside = nearest(LonLat::new(west - 0.00013, lat));
+    let d = outside
+        .iter()
+        .find(|h| h.place.osm_key == "building")
+        .unwrap()
+        .distance_m
+        .unwrap();
+    assert!((d - 10.0).abs() < 1.0, "{d}");
+    // Unnamed buildings are not searchable by text.
+    assert!(search(&engine, |r| r.query = Some("yes".into())).is_empty());
+}
+
+#[test]
 fn spatial_only_search_needs_location() {
     let (_d, engine, _) = fixture();
     assert!(matches!(

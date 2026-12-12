@@ -30,6 +30,19 @@ Search
   weight of Wikipedia importance, lifts well-known POIs ("tombs" → Tombs of
   the Kings).
 
+Reverse geocoding
+- `--bare-buildings` (import flag, stored with the source): buildings without
+  name or address are imported too, as unnamed houses that only reverse
+  geocoding finds — in Cyprus 91 % of the buildings in OSM carry no number,
+  so a tap on a house was answered with the bus stop on the pavement. They are
+  not in the text index. Cyprus: 91 k → 325 k places, index 32 → 72 MB.
+- Distance to areas: 0 inside the polygon, else to its outline (was: to the
+  centre), so a tap inside a building is in that building.
+- A search with only a bbox checks each hit's centre in the scorer instead of
+  building a bitset of everything in the box (region-wide boxes): ordinary
+  queries got faster (p50 4.9 → 2.6 ms), queries that end up in the typo
+  phases slower (worst seen: a keyboard-mash query, 24 → 270 ms).
+
 Output
 - `properties.extra` with OSM tags for a place card, like Photon's extra tags:
   opening hours, phone, website, email, cuisine, wikidata, wikipedia, url,
