@@ -65,6 +65,10 @@ enum Command {
         /// Country for places outside any country boundary in the extract.
         #[arg(long)]
         default_country: Option<String>,
+        /// Also import buildings without name or address, found only by
+        /// reverse geocoding ("a building on X Street").
+        #[arg(long)]
+        bare_buildings: bool,
         /// Source name used by `geors update` (default: derived from the file name).
         #[arg(long)]
         name: Option<String>,
@@ -614,6 +618,7 @@ fn main() -> Result<()> {
             countries,
             all_countries,
             default_country,
+            bare_buildings,
             name,
             no_track,
             keep_download,
@@ -635,6 +640,7 @@ fn main() -> Result<()> {
                 keep_download,
                 no_diffs,
                 importance: importance.map(|p| p.to_string_lossy().to_string()),
+                bare_buildings,
             };
             for input in &inputs {
                 geors::update::add_source(&data, input, &opts)?;

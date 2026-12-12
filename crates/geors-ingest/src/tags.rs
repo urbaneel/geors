@@ -2,8 +2,25 @@
 
 use std::collections::BTreeMap;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::wiki::WikiImportance;
 use geors_core::Layer;
+
+/// Import buildings without a name or an address too, as unnamed houses that
+/// only reverse geocoding finds ("a building on X Street": in most of Cyprus
+/// buildings carry no house number). Set per import from
+/// `ImportOptions::bare_buildings`; imports into a data directory run one at
+/// a time.
+static BARE_BUILDINGS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_bare_buildings(on: bool) {
+    BARE_BUILDINGS.store(on, Ordering::Relaxed);
+}
+
+fn bare_buildings() -> bool {
+    BARE_BUILDINGS.load(Ordering::Relaxed)
+}
 
 /// Tags retained from an OSM element (only the keys we care about).
 #[derive(Debug, Clone, Default)]
@@ -151,12 +168,14 @@ pub fn is_relevant_key(k: &str) -> bool {
 
 /// Cheap pre-check on raw tags before allocating anything.
 pub fn may_be_interesting<'a>(mut tags: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
-    tags.any(|(k, _)| {
+    let bare = bare_buildings();
+    tags.any(|(k, v)| {
         k == "name"
             || k == "addr:housenumber"
             || k == "addr:housename"
             || k == "place"
             || k == "boundary"
+            || (bare && k == "building" && v != "no")
     })
 }
 
@@ -355,6 +374,14 @@ pub fn classify(t: &Tags, kind: ElementKind) -> Option<Class> {
             _ => class("place", "house", Layer::House),
         };
     }
+    // A building outline without name or address: an unnamed house, found
+    // only by reverse geocoding (see `set_bare_buildings`).
+    if kind != ElementKind::Node
+        && bare_buildings()
+        && let Some(v) = t.get("building").filter(|v| *v != "no")
+    {
+        return class("building", v, Layer::House);
+    }
     None
 }
 
@@ -484,6 +511,27 @@ mod tests {
         assert_eq!(c("RU"), None);
         assert_eq!(c("RU-"), None);
         assert_eq!(c("XYZ-1"), None);
+    }
+
+    #[test]
+    fn bare_buildings_only_when_enabled() {
+        let bare = [("building", "yes")];
+        let c = |k| classify(&tags(&bare), k).map(|c| (c.layer, c.key));
+        set_bare_buildings(true);
+        assert!(may_be_interesting(bare.iter().copied()));
+        assert_eq!(
+            c(ElementKind::Way),
+            Some((Layer::House, "building".to_string()))
+        );
+        assert_eq!(
+            c(ElementKind::Relation),
+            Some((Layer::House, "building".to_string()))
+        );
+        assert_eq!(c(ElementKind::Node), None);
+        assert!(!may_be_interesting([("building", "no")].iter().copied()));
+        set_bare_buildings(false);
+        assert!(!may_be_interesting(bare.iter().copied()));
+        assert_eq!(c(ElementKind::Way), None);
     }
 
     #[test]

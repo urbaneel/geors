@@ -214,6 +214,8 @@ pub struct AddOptions {
     pub keep_download: bool,
     /// Do not keep the PBF for diff updates; always download in full.
     pub no_diffs: bool,
+    /// Also import buildings without name or address (reverse geocoding).
+    pub bare_buildings: bool,
 }
 
 impl Default for AddOptions {
@@ -227,6 +229,7 @@ impl Default for AddOptions {
             track: true,
             keep_download: false,
             no_diffs: false,
+            bare_buildings: false,
         }
     }
 }
@@ -264,6 +267,7 @@ pub fn import_location(data_dir: &Path, input: &str, opts: &AddOptions) -> Resul
         default_country: opts.default_country.clone(),
         diffs: !opts.no_diffs,
         importance: absolute(opts.importance.as_deref())?,
+        bare_buildings: opts.bare_buildings,
         state: SourceState {
             partitions: previous,
             ..SourceState::default()
@@ -1311,6 +1315,7 @@ mod tests {
             default_country: None,
             diffs: true,
             importance: None,
+            bare_buildings: false,
             state: SourceState::default(),
         }
     }
